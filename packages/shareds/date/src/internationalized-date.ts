@@ -1,8 +1,9 @@
 import * as dateModule from '@internationalized/date'
 
 // Older supported peers expose their runtime API through the CommonJS default.
-// Resolve each binding separately so bundlers can drop unused peer exports.
-const optionalDefault = (dateModule as typeof dateModule & { default?: typeof dateModule }).default
+// Read the optional fallback dynamically: modern ESM peers have no default
+// export, and strict bundlers reject a statically referenced missing binding.
+const optionalDefault = Reflect.get(dateModule, 'default') as typeof dateModule | undefined
 
 export const CalendarDate: typeof dateModule.CalendarDate = dateModule.CalendarDate ?? optionalDefault?.CalendarDate
 export const DateFormatter: typeof dateModule.DateFormatter = dateModule.DateFormatter ?? optionalDefault?.DateFormatter
