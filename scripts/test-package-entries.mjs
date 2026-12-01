@@ -186,7 +186,7 @@ async function assertStaticDateImportControl(consumer, datePeer) {
     const result = execute(consumerNode, ['imports.mjs'], consumer, true)
     if (datePeer === '3.0.0') {
       assert.notEqual(result.status, 0, 'Minimum peer must reject a restored static named import')
-      assert.ok(result.stderr.includes('CalendarDate') && result.stderr.includes('@internationalized/date') && (result.stderr.includes('not found') || result.stderr.includes("does not provide an export named 'CalendarDate'")), result.stderr)
+      assert.ok(result.stderr.includes('CalendarDate') && result.stderr.includes('@internationalized/date') && (result.stderr.includes('not found') || result.stderr.includes('does not provide an export named \'CalendarDate\'')), result.stderr)
     }
     else {
       assert.equal(result.status, 0, 'Modern peers support the static named-import control')
