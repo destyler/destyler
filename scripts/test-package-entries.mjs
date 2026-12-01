@@ -186,7 +186,7 @@ async function assertStaticDateImportControl(consumer, datePeer) {
     const result = execute(consumerNode, ['imports.mjs'], consumer, true)
     if (datePeer === '3.0.0') {
       assert.notEqual(result.status, 0, 'Minimum peer must reject a restored static named import')
-      assert.ok(result.stderr.includes('CalendarDate') && result.stderr.includes('not found') && result.stderr.includes('@internationalized/date'), result.stderr)
+      assert.ok(result.stderr.includes('CalendarDate') && result.stderr.includes('@internationalized/date') && (result.stderr.includes('not found') || result.stderr.includes("does not provide an export named 'CalendarDate'")), result.stderr)
     }
     else {
       assert.equal(result.status, 0, 'Modern peers support the static named-import control')
@@ -231,11 +231,7 @@ function matchesDateExportDiagnostic(diagnostic, { binding, dateEntry, peerEntry
 }
 
 async function bundleDate(consumer, entry = 'date-browser-entry.mjs') {
-  const { dateEntry, peerEntry } = await dateBundleEntries(consumer)
-  const source = await readFile(dateEntry, 'utf8')
-  const optionalDefault = 'const optionalDefault = dateModule.default;'
-  const optionalDefaultWarnings = []
-  const unexpectedMissingExports = []
+  const warnings = []
   const result = await build({
     root: consumer,
     configFile: false,
@@ -249,26 +245,12 @@ async function bundleDate(consumer, entry = 'date-browser-entry.mjs') {
         onwarn(warning, defaultHandler) {
           // Preserve Vite's normal warning output, including expected controls.
           defaultHandler(warning)
-          // Only this optional default probe is expected for the peer's ESM entry.
-          if (matchesDateExportDiagnostic(warning, {
-            binding: 'default',
-            dateEntry,
-            peerEntry,
-            source,
-            statement: optionalDefault,
-            reference: 'dateModule.default',
-          })) {
-            optionalDefaultWarnings.push(warning)
-          }
-          else {
-            unexpectedMissingExports.push(warning)
-          }
+          warnings.push(warning)
         },
       },
     },
   })
-  assert.deepEqual(unexpectedMissingExports, [], 'Unexpected browser bundle warnings')
-  assert.equal(optionalDefaultWarnings.length, 1, 'Expected the original optional-default probe warning')
+  assert.deepEqual(warnings, [], 'Browser bundles must not emit missing-export or other warnings')
   assert.ok(Array.isArray(result))
   assert.equal(result.length, 1)
   assert.equal(result[0].output.length, 1)
@@ -294,6 +276,23 @@ async function assertDateBrowserBundle(consumer, datePeer) {
 async function assertMissingDateExportControls(consumer, datePeer) {
   const { dateEntry: filename, peerEntry } = await dateBundleEntries(consumer)
   const original = await readFile(filename, 'utf8')
+  try {
+    const statement = 'const optionalDefault = dateModule.default;'
+    const brokenDefault = original.replace(/const optionalDefault = Reflect\.get\(dateModule, ['"]default['"]\);/, statement)
+    assert.notEqual(brokenDefault, original, 'Static default export control must change the installed bridge')
+    await writeFile(filename, brokenDefault)
+    await assert.rejects(() => bundleDate(consumer), error => error.code === 'ERR_ASSERTION' && Array.isArray(error.actual) && error.actual.some(warning => matchesDateExportDiagnostic(warning, {
+      binding: 'default',
+      dateEntry: filename,
+      peerEntry,
+      source: brokenDefault,
+      statement,
+      reference: 'dateModule.default',
+    })))
+  }
+  finally {
+    await writeFile(filename, original)
+  }
   try {
     const brokenNamespace = original.replace('dateModule.CalendarDate ??', 'dateModule.__missingCalendarDate ??')
     assert.notEqual(brokenNamespace, original, 'Missing namespace export control must change the installed bridge')
@@ -330,7 +329,7 @@ async function assertMissingDateExportControls(consumer, datePeer) {
   finally {
     await writeFile(filename, original)
   }
-  console.log(`Date peer ${datePeer}, missing namespace and named export controls: PASS`)
+  console.log(`Date peer ${datePeer}, static default, missing namespace and named export controls: PASS`)
   await assertDateBrowserBundle(consumer, datePeer)
 }
 
@@ -415,7 +414,7 @@ try {
     await rm(consumer, { recursive: true, force: true })
   }
   await assertDateChromium(browserBundles)
-  console.log('Packed package entries: local tarball provenance, exact Date peers 3.0.0/3.10.1/3.12.4 and Number 3.6.9, modern/legacy runtime, strict Bundler/NodeNext/Node10 types, eight broken-entry controls per peer, static Date import controls, Vite browser bundles, missing Date export controls, and Chromium runtime passed')
+  console.log('Packed package entries: local tarball provenance, exact Date peers 3.0.0/3.10.1/3.12.4 and Number 3.6.9, modern/legacy runtime, strict Bundler/NodeNext/Node10 types, eight broken-entry controls per peer, static Date import controls, Vite browser bundles, static default/missing Date export controls, and Chromium runtime passed')
 }
 finally {
   await rm(temporaryDir, { recursive: true, force: true })
