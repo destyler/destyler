@@ -86,12 +86,16 @@ export function machine(userContext: UserDefinedContext) {
         max: Number.MAX_SAFE_INTEGER,
         invalid: false,
         spinOnPress: true,
+        spinDelay: 300,
+        spinInterval: 50,
+        stopSpinOnPointerLeave: true,
         disabled: false,
         readOnly: false,
         ...ctx,
         // Resolve after spread so defaultValue / legacy value seed win consistently
         value: initialValue,
         hint: null,
+        spinPointerId: null,
         scrubberCursorPoint: null,
         fieldsetDisabled: false,
         formatter: createFormatter(ctx.locale || 'en-US', ctx.formatOptions),
@@ -121,6 +125,11 @@ export function machine(userContext: UserDefinedContext) {
         formatOptions: ['setFormatterAndParser', 'syncInputElement'],
         locale: ['setFormatterAndParser', 'syncInputElement'],
         value: ['syncInputElement'],
+        isDisabled: ['cancelUnavailableSpin'],
+        readOnly: ['cancelUnavailableSpin'],
+        canIncrement: ['cancelUnavailableSpin'],
+        canDecrement: ['cancelUnavailableSpin'],
+        spinOnPress: ['cancelUnavailableSpin'],
         isOutOfRange: ['invokeOnInvalid'],
         scrubberCursorPoint: ['setVirtualCursorPosition'],
       },
@@ -146,10 +155,11 @@ export function machine(userContext: UserDefinedContext) {
         'idle': {
           on: {
             'TRIGGER.PRESS_DOWN': [
-              { guard: 'isTouchPointer', target: 'before:spin', actions: ['setHint'] },
+              { guard: and('canPress', 'isTouchPointer'), target: 'before:spin', actions: ['setHint', 'setSpinPointer'] },
               {
+                guard: 'canPress',
                 target: 'before:spin',
-                actions: ['focusInput', 'invokeOnFocus', 'setHint'],
+                actions: ['focusInput', 'invokeOnFocus', 'setHint', 'setSpinPointer'],
               },
             ],
             'SCRUBBER.PRESS_DOWN': {
@@ -168,8 +178,8 @@ export function machine(userContext: UserDefinedContext) {
           activities: 'attachWheelListener',
           on: {
             'TRIGGER.PRESS_DOWN': [
-              { guard: 'isTouchPointer', target: 'before:spin', actions: ['setHint'] },
-              { target: 'before:spin', actions: ['focusInput', 'setHint'] },
+              { guard: and('canPress', 'isTouchPointer'), target: 'before:spin', actions: ['setHint', 'setSpinPointer'] },
+              { guard: 'canPress', target: 'before:spin', actions: ['focusInput', 'setHint', 'setSpinPointer'] },
             ],
             'SCRUBBER.PRESS_DOWN': {
               target: 'scrubbing',
@@ -209,45 +219,47 @@ export function machine(userContext: UserDefinedContext) {
 
         'before:spin': {
           tags: 'focus',
-          activities: 'trackButtonDisabled',
+          activities: ['trackButtonDisabled', 'trackTriggerPress'],
           entry: choose([
-            { guard: 'isIncrementHint', actions: 'increment' },
-            { guard: 'isDecrementHint', actions: 'decrement' },
+            { guard: 'canSpinIncrement', actions: 'increment' },
+            { guard: 'canSpinDecrement', actions: 'decrement' },
           ]),
           after: {
             CHANGE_DELAY: {
               target: 'spinning',
-              guard: and('isInRange', 'spinOnPress'),
+              guard: and('isInRange', 'spinOnPress', 'canPress'),
             },
           },
           on: {
             'TRIGGER.PRESS_UP': [
-              { guard: 'isTouchPointer', target: 'focused', actions: 'clearHint' },
-              { target: 'focused', actions: ['focusInput', 'clearHint'] },
+              { guard: and('matchesSpinPointer', 'isTouchPointer'), target: 'focused', actions: 'clearSpin' },
+              { guard: 'matchesSpinPointer', target: 'focused', actions: ['focusInput', 'clearSpin'] },
             ],
+            'TRIGGER.PRESS_CANCEL': { guard: 'matchesSpinPointer', target: 'focused', actions: 'clearSpin' },
           },
         },
 
         'spinning': {
           tags: 'focus',
-          activities: 'trackButtonDisabled',
+          activities: ['trackButtonDisabled', 'trackTriggerPress'],
           every: [
             {
               delay: 'CHANGE_INTERVAL',
-              guard: and(not('isAtMin'), 'isIncrementHint'),
+              guard: and('spinOnPress', 'canSpinIncrement'),
               actions: 'increment',
             },
             {
               delay: 'CHANGE_INTERVAL',
-              guard: and(not('isAtMax'), 'isDecrementHint'),
+              guard: and('spinOnPress', 'canSpinDecrement'),
               actions: 'decrement',
             },
           ],
           on: {
-            'TRIGGER.PRESS_UP': {
-              target: 'focused',
-              actions: ['focusInput', 'clearHint'],
-            },
+            'TRIGGER.PRESS_UP': [
+              { guard: and('matchesSpinPointer', 'isTouchPointer'), target: 'focused', actions: 'clearSpin' },
+              { guard: 'matchesSpinPointer', target: 'focused', actions: ['focusInput', 'clearSpin'] },
+            ],
+            'TRIGGER.PRESS_CANCEL': { guard: 'matchesSpinPointer', target: 'focused', actions: 'clearSpin' },
           },
         },
 
@@ -275,16 +287,22 @@ export function machine(userContext: UserDefinedContext) {
     },
     {
       delays: {
-        CHANGE_INTERVAL: 50,
-        CHANGE_DELAY: 300,
+        CHANGE_INTERVAL: ctx => Number.isFinite(ctx.spinInterval) && ctx.spinInterval! > 0 ? ctx.spinInterval! : 50,
+        CHANGE_DELAY: ctx => Number.isFinite(ctx.spinDelay) && ctx.spinDelay! >= 0 ? ctx.spinDelay! : 300,
       },
 
       guards: {
         clampValueOnBlur: ctx => ctx.clampValueOnBlur,
-        isAtMin: ctx => ctx.isAtMin,
         spinOnPress: ctx => !!ctx.spinOnPress,
-        isAtMax: ctx => ctx.isAtMax,
         isInRange: ctx => !ctx.isOutOfRange,
+        canPress: (ctx, evt) => {
+          const hint = evt.hint ?? ctx.hint
+          return !ctx.isDisabled && !ctx.readOnly
+            && ((hint === 'increment' && ctx.canIncrement) || (hint === 'decrement' && ctx.canDecrement))
+        },
+        canSpinIncrement: ctx => !ctx.isDisabled && !ctx.readOnly && ctx.hint === 'increment' && ctx.canIncrement,
+        canSpinDecrement: ctx => !ctx.isDisabled && !ctx.readOnly && ctx.hint === 'decrement' && ctx.canDecrement,
+        matchesSpinPointer: (ctx, evt) => ctx.spinPointerId === null || evt.pointerId == null || evt.pointerId === ctx.spinPointerId,
         isDecrementHint: (ctx, evt) => (evt.hint ?? ctx.hint) === 'decrement',
         isIncrementHint: (ctx, evt) => (evt.hint ?? ctx.hint) === 'increment',
         isTouchPointer: (_ctx, evt) => evt.pointerType === 'touch',
@@ -313,9 +331,33 @@ export function machine(userContext: UserDefinedContext) {
           return observeAttributes(btn, {
             attributes: ['disabled'],
             callback() {
-              send({ type: 'TRIGGER.PRESS_UP', src: 'attr' })
+              if (btn?.disabled)
+                send({ type: 'TRIGGER.PRESS_CANCEL', src: 'attr' })
             },
           })
+        },
+        trackTriggerPress(ctx, _evt, { send }) {
+          const doc = dom.getDoc(ctx)
+          const win = dom.getWin(ctx)
+          const matches = (event: PointerEvent) => ctx.spinPointerId === null || event.pointerId === ctx.spinPointerId
+          const release = (event: PointerEvent) => {
+            if (matches(event))
+              send({ type: 'TRIGGER.PRESS_UP', pointerType: event.pointerType, pointerId: event.pointerId })
+          }
+          const cancel = (event: PointerEvent) => {
+            if (matches(event))
+              send({ type: 'TRIGGER.PRESS_CANCEL', pointerId: event.pointerId })
+          }
+          const cancelAll = () => send('TRIGGER.PRESS_CANCEL')
+          return callAll(
+            addDomEvent(doc, 'pointerup', release, true),
+            addDomEvent(doc, 'pointercancel', cancel, true),
+            addDomEvent(win, 'blur', cancelAll),
+            addDomEvent(doc, 'visibilitychange', () => {
+              if (doc.hidden)
+                cancelAll()
+            }),
+          )
         },
         attachWheelListener(ctx, _evt, { send }) {
           const inputEl = dom.getInputEl(ctx)
@@ -434,6 +476,21 @@ export function machine(userContext: UserDefinedContext) {
         },
         clearHint(ctx) {
           ctx.hint = null
+        },
+        setSpinPointer(ctx, evt) {
+          ctx.spinPointerId = evt.pointerId ?? null
+        },
+        clearSpin(ctx) {
+          ctx.hint = null
+          ctx.spinPointerId = null
+        },
+        cancelUnavailableSpin(ctx, _evt, { getState, send }) {
+          if (!getState().matches('before:spin', 'spinning'))
+            return
+          if (ctx.isDisabled || ctx.readOnly || !ctx.spinOnPress
+            || (ctx.hint === 'increment' ? !ctx.canIncrement : !ctx.canDecrement)) {
+            send('TRIGGER.PRESS_CANCEL')
+          }
         },
         setHintToSet(ctx) {
           ctx.hint = 'set'

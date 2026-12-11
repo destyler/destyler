@@ -405,6 +405,33 @@ const [state, send] = useMachine(
 )
 ```
 
+## Configuring long press spin
+
+Pressing either trigger changes the value immediately. The default repeat delay
+is 300 ms followed by a 50 ms interval, so the first repeated change occurs
+350 ms after the initial press. To change this cadence, configure `spinDelay`
+(the delay before the repeat interval starts) and `spinInterval` (the interval
+between repeated changes).
+
+By default, moving the pointer outside the pressed trigger stops the spin. Set
+`stopSpinOnPointerLeave` to `false` to allow the spin to continue until the
+original pointer is released or canceled, even outside the trigger.
+
+```ts
+const [state, send] = useMachine(
+  numberInput.machine({
+    spinDelay: 600,
+    spinInterval: 100,
+    stopSpinOnPointerLeave: false,
+  }),
+)
+```
+
+In this example, the first repeat occurs at 700 ms, with subsequent repeats
+every 100 ms. Delays must be nonnegative and finite, and intervals must be
+positive and finite. Invalid settings fall back to the default values. These
+options do not alter ordinary single presses or keyboard increments.
+
 ## Format and parse value
 
 To apply custom formatting to the input's value,
