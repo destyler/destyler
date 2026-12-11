@@ -15,17 +15,33 @@ export function dragFixture(otherDocument = false, nativeCapture = false, shadow
   const shadow = shadowMode ? host.attachShadow({ mode: shadowMode }) : undefined
   const scope = shadow ?? owner
   const root = shadow ?? host
-  root.innerHTML = '<div id="drag-viewport"><div id="drag-content"></div></div><div id="drag-thumb"></div>'
+  root.innerHTML = '<div id="drag-viewport"><div id="drag-content"></div></div><div id="drag-track"><div id="drag-thumb"></div></div>'
   owner.body.append(host)
   const viewport = root.querySelector<HTMLElement>('#drag-viewport')!
-  viewport.style.cssText = 'width: 100px; height: 100px; overflow: scroll'
+  viewport.style.cssText = 'width: 100px; height: 100px; overflow: hidden'
   root.querySelector<HTMLElement>('#drag-content')!.style.cssText = 'width: 1000px; height: 1000px'
   const thumb = root.querySelector<HTMLElement>('#drag-thumb')!
-  thumb.style.cssText = 'width: 20px; height: 30px'
+  const track = root.querySelector<HTMLElement>('#drag-track')!
+  track.style.cssText = 'position: relative; width: 100px; height: 100px'
+  thumb.style.cssText = 'width: 10px; height: 10px'
+  // The lifetime tests simulate pointer coordinates; Happy DOM has no layout.
+  // Use the same 90px travel in both simulated and real browser environments.
+  if (!viewport.clientWidth) {
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 100 },
+      clientHeight: { value: 100 },
+      scrollWidth: { value: 1000 },
+      scrollHeight: { value: 1000 },
+    })
+  }
+  if (!track.getBoundingClientRect().width)
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+  if (!thumb.getBoundingClientRect().width)
+    vi.spyOn(thumb, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 10))
   thumb.dataset.testid = 'lifetime-thumb'
   const service = machine({
     id: 'drag-lifetime',
-    ids: { viewport: 'drag-viewport', content: 'drag-content' },
+    ids: { viewport: 'drag-viewport', content: 'drag-content', scrollbarX: 'drag-track', scrollbarY: 'drag-track', thumbX: 'drag-thumb', thumbY: 'drag-thumb' },
     type: 'always',
     getRootNode: () => scope,
   })

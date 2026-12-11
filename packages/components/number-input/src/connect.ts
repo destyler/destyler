@@ -222,9 +222,9 @@ export function connect<T extends PropTypes>(state: State, send: Send, normalize
         'tabIndex': -1,
         'aria-controls': dom.getInputId(state.context),
         onPointerDown(event) {
-          if (isDecrementDisabled || !isLeftClick(event))
+          if (event.defaultPrevented || isDecrementDisabled || !isLeftClick(event) || event.isPrimary === false)
             return
-          send({ type: 'TRIGGER.PRESS_DOWN', hint: 'decrement', pointerType: event.pointerType })
+          send({ type: 'TRIGGER.PRESS_DOWN', hint: 'decrement', pointerType: event.pointerType, pointerId: event.pointerId })
           if (event.pointerType === 'mouse') {
             event.preventDefault()
           }
@@ -233,12 +233,15 @@ export function connect<T extends PropTypes>(state: State, send: Send, normalize
           }
         },
         onPointerUp(event) {
-          send({ type: 'TRIGGER.PRESS_UP', hint: 'decrement', pointerType: event.pointerType })
+          send({ type: 'TRIGGER.PRESS_UP', hint: 'decrement', pointerType: event.pointerType, pointerId: event.pointerId })
         },
-        onPointerLeave() {
-          if (isDecrementDisabled)
+        onPointerLeave(event) {
+          if (state.context.stopSpinOnPointerLeave === false || isDecrementDisabled)
             return
-          send({ type: 'TRIGGER.PRESS_UP', hint: 'decrement' })
+          send({ type: 'TRIGGER.PRESS_UP', hint: 'decrement', pointerType: event.pointerType, pointerId: event.pointerId })
+        },
+        onPointerCancel(event) {
+          send({ type: 'TRIGGER.PRESS_CANCEL', pointerId: event.pointerId })
         },
       })
     },
@@ -255,9 +258,9 @@ export function connect<T extends PropTypes>(state: State, send: Send, normalize
         'tabIndex': -1,
         'aria-controls': dom.getInputId(state.context),
         onPointerDown(event) {
-          if (isIncrementDisabled || !isLeftClick(event))
+          if (event.defaultPrevented || isIncrementDisabled || !isLeftClick(event) || event.isPrimary === false)
             return
-          send({ type: 'TRIGGER.PRESS_DOWN', hint: 'increment', pointerType: event.pointerType })
+          send({ type: 'TRIGGER.PRESS_DOWN', hint: 'increment', pointerType: event.pointerType, pointerId: event.pointerId })
           if (event.pointerType === 'mouse') {
             event.preventDefault()
           }
@@ -266,10 +269,15 @@ export function connect<T extends PropTypes>(state: State, send: Send, normalize
           }
         },
         onPointerUp(event) {
-          send({ type: 'TRIGGER.PRESS_UP', hint: 'increment', pointerType: event.pointerType })
+          send({ type: 'TRIGGER.PRESS_UP', hint: 'increment', pointerType: event.pointerType, pointerId: event.pointerId })
         },
         onPointerLeave(event) {
-          send({ type: 'TRIGGER.PRESS_UP', hint: 'increment', pointerType: event.pointerType })
+          if (state.context.stopSpinOnPointerLeave === false || isIncrementDisabled)
+            return
+          send({ type: 'TRIGGER.PRESS_UP', hint: 'increment', pointerType: event.pointerType, pointerId: event.pointerId })
+        },
+        onPointerCancel(event) {
+          send({ type: 'TRIGGER.PRESS_CANCEL', pointerId: event.pointerId })
         },
       })
     },

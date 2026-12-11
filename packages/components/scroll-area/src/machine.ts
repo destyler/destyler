@@ -434,7 +434,48 @@ export function machine(userContext: UserDefinedContext) {
             const observer = new win.ResizeObserver(emitResize)
             observer.observe(viewport)
             observer.observe(content)
-            return () => observer.disconnect()
+
+            // The content wrapper may retain its own dimensions while a child
+            // grows wider than the viewport. Observe direct child boxes as well,
+            // without adding per-item observers to virtualized collections.
+            const observedChildren = new Set<Element>()
+            const syncChildren = () => {
+              for (const child of observedChildren) {
+                if (child.parentElement !== content) {
+                  observer.unobserve(child)
+                  observedChildren.delete(child)
+                }
+              }
+              for (const child of Array.from(content.children)) {
+                if (!observedChildren.has(child)) {
+                  observer.observe(child)
+                  observedChildren.add(child)
+                }
+              }
+            }
+            const mutation = !ctx.virtual
+              ? new win.MutationObserver(() => {
+                  syncChildren()
+                  emitResize()
+                })
+              : undefined
+            if (mutation) {
+              syncChildren()
+              mutation.observe(content, { childList: true })
+            }
+
+            // CSS transforms can change scroll overflow without changing any
+            // observed box. Re-measure once the visual transition settles.
+            const overflowEvents = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']
+            for (const type of overflowEvents)
+              content.addEventListener(type, emitResize, true)
+
+            return () => {
+              observer.disconnect()
+              mutation?.disconnect()
+              for (const type of overflowEvents)
+                content.removeEventListener(type, emitResize, true)
+            }
           })
         },
       },
@@ -537,7 +578,10 @@ export function machine(userContext: UserDefinedContext) {
           ctx.isDragging = true
           ctx.draggingAxis = evt.orientation
           ctx.pointerStartPosition = evt.orientation === 'vertical' ? evt.clientY : evt.clientX
-          ctx.scrollStartPosition = evt.orientation === 'vertical' ? ctx.scrollTop : ctx.scrollLeft
+          const viewport = dom.getViewportEl(ctx)
+          ctx.scrollStartPosition = evt.orientation === 'vertical'
+            ? (viewport?.scrollTop ?? ctx.scrollTop)
+            : (viewport?.scrollLeft ?? ctx.scrollLeft)
         },
 
         updateDrag(ctx, evt) {
@@ -552,14 +596,21 @@ export function machine(userContext: UserDefinedContext) {
             ? evt.clientY - ctx.pointerStartPosition
             : evt.clientX - ctx.pointerStartPosition
 
-          const scrollbarSize = ctx.draggingAxis === 'vertical' ? ctx.viewportHeight : ctx.viewportWidth
-          const contentSize = ctx.draggingAxis === 'vertical' ? ctx.contentHeight : ctx.contentWidth
-          const maxScroll = contentSize - scrollbarSize
+          // Pointer deltas are measured in CSS viewport coordinates. Use the
+          // rendered track and thumb in that same space: the orthogonal bar can
+          // shorten the track, and consumer CSS may scale either element.
+          const vertical = ctx.draggingAxis === 'vertical'
+          const track = vertical ? dom.getScrollbarYEl(ctx) : dom.getScrollbarXEl(ctx)
+          const thumb = vertical ? dom.getThumbYEl(ctx) : dom.getThumbXEl(ctx)
+          if (!track || !thumb)
+            return
 
-          const thumbSize = ctx.draggingAxis === 'vertical' ? ctx.thumbYSize : ctx.thumbXSize
-          const trackSize = scrollbarSize
-          const thumbPixelSize = (thumbSize / 100) * trackSize
-          const availableTrack = trackSize - thumbPixelSize
+          const trackRect = track.getBoundingClientRect()
+          const thumbRect = thumb.getBoundingClientRect()
+          const availableTrack = vertical ? trackRect.height - thumbRect.height : trackRect.width - thumbRect.width
+          const maxScroll = vertical ? viewport.scrollHeight - viewport.clientHeight : viewport.scrollWidth - viewport.clientWidth
+          if (availableTrack <= 0 || maxScroll <= 0)
+            return
 
           const scrollDelta = (delta / availableTrack) * maxScroll
           const newScroll = Math.max(0, Math.min(maxScroll, ctx.scrollStartPosition + scrollDelta))

@@ -175,6 +175,25 @@ interface PublicContext extends LocaleProperties, CommonProperties {
    * @default true
    */
   spinOnPress?: boolean | undefined
+  /**
+   * Milliseconds before the repeating interval starts. The first tick is
+   * immediate on press; the first repeat occurs after spinDelay + spinInterval.
+   * Must be nonnegative and finite.
+   * @default 300
+   */
+  spinDelay?: number | undefined
+  /**
+   * Milliseconds between repeated changes while the trigger is held.
+   * Must be positive and finite.
+   * @default 50
+   */
+  spinInterval?: number | undefined
+  /**
+   * Whether leaving the pressed trigger ends the spin. When false, the
+   * original pointer's release or cancellation ends it even outside the trigger.
+   * @default true
+   */
+  stopSpinOnPointerLeave?: boolean | undefined
 }
 
 export type UserDefinedContext = RequiredBy<PublicContext, 'id'>
@@ -243,6 +262,8 @@ interface PrivateContext {
    * The hint that determines if we're incrementing or decrementing
    */
   hint: 'increment' | 'decrement' | 'set' | null
+  /** @internal The pointer that owns the current trigger press. */
+  spinPointerId: number | null
   /**
    * @internal
    * The scrubber cursor position

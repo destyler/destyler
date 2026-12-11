@@ -27,8 +27,11 @@ export const props = createProps<UserDefinedContext>()([
   'pattern',
   'required',
   'readOnly',
+  'spinDelay',
+  'spinInterval',
   'spinOnPress',
   'step',
+  'stopSpinOnPointerLeave',
   'translations',
   'value',
 ])
