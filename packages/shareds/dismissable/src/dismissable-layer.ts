@@ -49,9 +49,11 @@ export interface DismissableElementOptions extends DismissableElementHandlers, P
    * Defer the interact outside event to the next frame
    */
   defer?: boolean | undefined
+  /** Register already-mounted content immediately while preserving the deferred outside handling. */
+  registerImmediately?: boolean | undefined
 }
 
-function trackDismissableElementImpl(node: MaybeElement, options: DismissableElementOptions) {
+function trackDismissableElementImpl(node: MaybeElement, options: DismissableElementOptions, order: number, deferOutsideRegistration = false) {
   if (!node) {
     throw new Error('[@destyler/dismissable] node is `null` or `undefined`')
   }
@@ -60,7 +62,7 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
 
   const layer: Layer = { dismiss: onDismiss, node, pointerBlocking }
 
-  layerStack.add(layer)
+  layerStack.add(layer, order)
   assignPointerEventToLayers()
 
   function onPointerDownOutside(event: PointerDownOutsideEvent) {
@@ -94,7 +96,7 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
   }
 
   function onEscapeKeyDown(event: KeyboardEvent) {
-    if (!layerStack.isTopMost(node!))
+    if (event.defaultPrevented || !layerStack.isTopMost(node!))
       return
     options.onEscapeKeyDown?.(event)
     if (!event.defaultPrevented && onDismiss) {
@@ -114,10 +116,25 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
     return _containers.some(node => contains(node, target)) || layerStack.isInNestedLayer(node, target)
   }
 
+  function watchOutside() {
+    return trackInteractOutside(node, { exclude, onFocusOutside, onPointerDownOutside, defer: options.defer })
+  }
+
+  function watchOutsideAtOriginalFrame() {
+    let cleanup: VoidFunction | undefined
+    const cancel = raf(() => {
+      cleanup = watchOutside()
+    })
+    return () => {
+      cancel()
+      cleanup?.()
+    }
+  }
+
   const cleanups = [
     pointerBlocking ? disablePointerEventsOutside(node, options.persistentElements) : undefined,
     trackEscapeKeydown(node, onEscapeKeyDown),
-    trackInteractOutside(node, { exclude, onFocusOutside, onPointerDownOutside, defer: options.defer }),
+    deferOutsideRegistration ? watchOutsideAtOriginalFrame() : watchOutside(),
   ]
 
   return () => {
@@ -131,13 +148,19 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
 }
 
 export function trackDismissableElement(nodeOrFn: NodeOrFn, options: DismissableElementOptions) {
+  const order = layerStack.reserveOrder()
+  if (options.registerImmediately) {
+    const node = isFunction(nodeOrFn) ? nodeOrFn() : nodeOrFn
+    if (node?.isConnected)
+      return trackDismissableElementImpl(node, options, order, options.defer)
+  }
   const { defer } = options
   const func = defer ? raf : (v: any) => v()
   const cleanups: (VoidFunction | undefined)[] = []
   cleanups.push(
     func(() => {
       const node = isFunction(nodeOrFn) ? nodeOrFn() : nodeOrFn
-      cleanups.push(trackDismissableElementImpl(node, options))
+      cleanups.push(trackDismissableElementImpl(node, options, order))
     }),
   )
   return () => {

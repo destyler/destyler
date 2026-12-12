@@ -6,6 +6,9 @@ export interface Layer {
   pointerBlocking?: boolean | undefined
 }
 
+let activationOrder = 0
+const orderOf = new WeakMap<Layer, number>()
+
 export const layerStack = {
   layers: [] as Layer[],
   branches: [] as HTMLElement[],
@@ -41,9 +44,21 @@ export const layerStack = {
   isInBranch(target: HTMLElement | EventTarget | null) {
     return Array.from(this.branches).some(branch => contains(branch, target))
   },
-  add(layer: Layer) {
-    const num = this.layers.push(layer)
-    layer.node.style.setProperty('--layer-index', `${num}`)
+  reserveOrder() {
+    return ++activationOrder
+  },
+  assignIndexes() {
+    this.layers.forEach((layer, index) => {
+      layer.node.style.setProperty('--layer-index', `${index + 1}`)
+    })
+  },
+  add(layer: Layer, order = this.reserveOrder()) {
+    // An older deferred registration can finish after a pre-mounted layer.
+    // Keep keyboard, pointer, and visual order aligned with activation order.
+    const insertionIndex = this.layers.findIndex(item => orderOf.get(item)! > order)
+    orderOf.set(layer, order)
+    this.layers.splice(insertionIndex < 0 ? this.layers.length : insertionIndex, 0, layer)
+    this.assignIndexes()
   },
   addBranch(node: HTMLElement) {
     this.branches.push(node)
@@ -61,6 +76,7 @@ export const layerStack = {
     // remove this layer
     this.layers.splice(index, 1)
     node.style.removeProperty('--layer-index')
+    this.assignIndexes()
   },
   removeBranch(node: HTMLElement) {
     const index = this.branches.indexOf(node)
