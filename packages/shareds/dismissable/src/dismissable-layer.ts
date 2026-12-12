@@ -49,11 +49,11 @@ export interface DismissableElementOptions extends DismissableElementHandlers, P
    * Defer the interact outside event to the next frame
    */
   defer?: boolean | undefined
-  /** Register already-mounted content immediately while preserving the deferred outside handling. */
+  /** Register already-mounted content immediately without advancing deferred outside handlers or body pointer blocking. */
   registerImmediately?: boolean | undefined
 }
 
-function trackDismissableElementImpl(node: MaybeElement, options: DismissableElementOptions, order: number, deferOutsideRegistration = false) {
+function trackDismissableElementImpl(node: MaybeElement, options: DismissableElementOptions, order: number, deferSideEffects = false) {
   if (!node) {
     throw new Error('[@destyler/dismissable] node is `null` or `undefined`')
   }
@@ -120,10 +120,10 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
     return trackInteractOutside(node, { exclude, onFocusOutside, onPointerDownOutside, defer: options.defer })
   }
 
-  function watchOutsideAtOriginalFrame() {
+  function atOriginalFrame(register: () => VoidFunction | undefined) {
     let cleanup: VoidFunction | undefined
     const cancel = raf(() => {
-      cleanup = watchOutside()
+      cleanup = register()
     })
     return () => {
       cancel()
@@ -131,10 +131,11 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
     }
   }
 
+  const blockPointerEvents = () => disablePointerEventsOutside(node, options.persistentElements)
   const cleanups = [
-    pointerBlocking ? disablePointerEventsOutside(node, options.persistentElements) : undefined,
+    pointerBlocking ? (deferSideEffects ? atOriginalFrame(blockPointerEvents) : blockPointerEvents()) : undefined,
     trackEscapeKeydown(node, onEscapeKeyDown),
-    deferOutsideRegistration ? watchOutsideAtOriginalFrame() : watchOutside(),
+    deferSideEffects ? atOriginalFrame(watchOutside) : watchOutside(),
   ]
 
   return () => {

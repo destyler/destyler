@@ -1,5 +1,6 @@
 import type { UserDefinedContext } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { machine } from '../src/machine'
 
 const cleanups: (() => void)[] = []
@@ -58,6 +59,22 @@ async function activateTrap() {
 }
 
 describe('dialog restores the element focused at open, not at deferred activation', () => {
+  it('closes on Escape and restores the opener before the first animation frame', async () => {
+    const view = mount()
+    view.opener.focus()
+    view.open()
+    expect(view.content.style.getPropertyValue('--layer-index')).toBe('1')
+    expect(document.body.hasAttribute('data-inert')).toBe(false)
+    view.inside.focus()
+    await userEvent.keyboard('{Escape}')
+    expect(view.service.state.matches('closed')).toBe(true)
+    view.content.hidden = true
+    await vi.advanceTimersByTimeAsync(1)
+    expect(document.activeElement).toBe(view.opener)
+    await activateTrap()
+    expect(document.body.hasAttribute('data-inert')).toBe(false)
+  })
+
   it('returns focus after the user already reached content before activation', async () => {
     const view = mount()
     view.opener.focus()
