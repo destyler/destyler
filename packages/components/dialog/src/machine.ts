@@ -1,7 +1,7 @@
 import type { MachineContext, MachineState, UserDefinedContext } from './types'
 import { ariaHidden } from '@destyler/aria-hidden'
 import { trackDismissableElement } from '@destyler/dismissable'
-import { getComputedStyle, raf } from '@destyler/dom'
+import { contains, getComputedStyle, isRootElement, raf } from '@destyler/dom'
 import { trapFocus } from '@destyler/focus-trap'
 import { preventBodyScroll } from '@destyler/remove-scroll'
 import { compact, isControlled, resolveControllableOpen, withControllableProvided } from '@destyler/utils'
@@ -12,6 +12,7 @@ export function machine(userContext: UserDefinedContext) {
   // Phase 2: record user-provided `open` before compact drops undefined keys
   const ctx = compact(withControllableProvided(userContext as Record<string, unknown>, ['open'])) as typeof userContext
   const { initialOpen } = resolveControllableOpen(ctx)
+  let focusSession = 0
   return createMachine<MachineContext, MachineState>(
     {
       id: 'dialog',
@@ -137,14 +138,31 @@ export function machine(userContext: UserDefinedContext) {
           return preventBodyScroll(dom.getDoc(ctx))
         },
         trapFocus(ctx) {
+          const session = ++focusSession
           if (!ctx.trapFocus || !ctx.modal)
             return
           const contentEl = () => dom.getContentEl(ctx)
+          // Activation is deferred until the content mounts. Capture the opener
+          // now, before a fast Tab (or a framework's autofocus) moves focus.
+          const active = dom.getActiveElement(ctx)
+          const opener = active && !isRootElement(active) && !contains(contentEl(), active) ? active : null
           return trapFocus(contentEl, {
             preventScroll: true,
             returnFocusOnDeactivate: !!ctx.restoreFocus,
             initialFocus: ctx.initialFocusEl,
-            setReturnFocus: el => ctx.finalFocusEl?.() ?? el,
+            setReturnFocus: (activeAtActivation) => {
+              // A deferred restore from a previous opening must not steal focus
+              // if this same dialog has already reopened.
+              if (session !== focusSession)
+                return false
+              const explicit = ctx.finalFocusEl?.()
+              if (explicit)
+                return explicit
+              const target = opener ?? activeAtActivation
+              if (!target?.isConnected || isRootElement(target) || target.matches(':disabled') || contains(contentEl(), target))
+                return false
+              return target
+            },
           })
         },
         hideContentBelow(ctx) {
