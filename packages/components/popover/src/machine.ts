@@ -13,6 +13,19 @@ export function machine(userContext: UserDefinedContext) {
   const ctx = compact(withControllableProvided(userContext as Record<string, unknown>, ['open'])) as typeof userContext
   const { initialOpen } = resolveControllableOpen(ctx)
   const renderedElementChecks = new WeakMap<MachineContext, { cancel?: VoidFunction }>()
+  const pendingFocus = new WeakMap<MachineContext, VoidFunction>()
+
+  function clearPendingFocus(ctx: MachineContext) {
+    pendingFocus.get(ctx)?.()
+    pendingFocus.delete(ctx)
+  }
+
+  function scheduleFocus(ctx: MachineContext, focus: VoidFunction) {
+    pendingFocus.set(ctx, raf(() => {
+      pendingFocus.delete(ctx)
+      focus()
+    }))
+  }
   return createMachine<MachineContext, MachineState>(
     {
       id: 'popover',
@@ -45,6 +58,7 @@ export function machine(userContext: UserDefinedContext) {
 
       activities: ['trackRenderedElements'],
       entry: ['checkRenderedElements'],
+      exit: ['clearPendingFocus'],
 
       states: {
         closed: {
@@ -109,7 +123,7 @@ export function machine(userContext: UserDefinedContext) {
               },
               {
                 target: 'closed',
-                actions: ['invokeOnClose'],
+                actions: ['clearPendingFocus', 'invokeOnClose'],
               },
             ],
             'POSITIONING.SET': {
@@ -159,6 +173,8 @@ export function machine(userContext: UserDefinedContext) {
             pointerBlocking: ctx.modal,
             exclude: dom.getTriggerEl(ctx),
             defer: true,
+            // Let a mounted inline layer own Escape before its outside listeners are ready.
+            registerImmediately: !ctx.modal && !ctx.portalled,
             onEscapeKeyDown(event) {
               ctx.onEscapeKeyDown?.(event)
               if (ctx.closeOnEscape)
@@ -245,11 +261,13 @@ export function machine(userContext: UserDefinedContext) {
             })
           })
         },
+        clearPendingFocus,
         setInitialFocus(ctx) {
+          clearPendingFocus(ctx)
           // handoff to `trapFocus` activity for initial focus
           if (ctx.modal)
             return
-          raf(() => {
+          scheduleFocus(ctx, () => {
             const element = getInitialFocus({
               root: dom.getContentEl(ctx),
               getInitialEl: ctx.initialFocusEl,
@@ -259,10 +277,11 @@ export function machine(userContext: UserDefinedContext) {
           })
         },
         setFinalFocus(ctx, evt) {
+          clearPendingFocus(ctx)
           const restoreFocus = evt.restoreFocus ?? evt.previousEvent?.restoreFocus
           if (restoreFocus != null && !restoreFocus)
             return
-          raf(() => {
+          scheduleFocus(ctx, () => {
             const element = dom.getTriggerEl(ctx)
             element?.focus({ preventScroll: true })
           })

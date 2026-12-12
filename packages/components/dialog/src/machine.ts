@@ -1,7 +1,7 @@
 import type { MachineContext, MachineState, UserDefinedContext } from './types'
 import { ariaHidden } from '@destyler/aria-hidden'
 import { trackDismissableElement } from '@destyler/dismissable'
-import { getComputedStyle, raf } from '@destyler/dom'
+import { contains, getComputedStyle, isRootElement, raf } from '@destyler/dom'
 import { trapFocus } from '@destyler/focus-trap'
 import { preventBodyScroll } from '@destyler/remove-scroll'
 import { compact, isControlled, resolveControllableOpen, withControllableProvided } from '@destyler/utils'
@@ -12,6 +12,7 @@ export function machine(userContext: UserDefinedContext) {
   // Phase 2: record user-provided `open` before compact drops undefined keys
   const ctx = compact(withControllableProvided(userContext as Record<string, unknown>, ['open'])) as typeof userContext
   const { initialOpen } = resolveControllableOpen(ctx)
+  let focusSession = 0
   return createMachine<MachineContext, MachineState>(
     {
       id: 'dialog',
@@ -109,6 +110,8 @@ export function machine(userContext: UserDefinedContext) {
           const getContentEl = () => dom.getContentEl(ctx)
           return trackDismissableElement(getContentEl, {
             defer: true,
+            // Mounted content can receive keyboard input before focus setup.
+            registerImmediately: true,
             pointerBlocking: ctx.modal,
             exclude: [dom.getTriggerEl(ctx)],
             onInteractOutside(event) {
@@ -137,15 +140,50 @@ export function machine(userContext: UserDefinedContext) {
           return preventBodyScroll(dom.getDoc(ctx))
         },
         trapFocus(ctx) {
+          const session = ++focusSession
           if (!ctx.trapFocus || !ctx.modal)
             return
           const contentEl = () => dom.getContentEl(ctx)
-          return trapFocus(contentEl, {
+          // Activation is deferred until the content mounts. Capture the opener
+          // now, before a fast Tab (or a framework's autofocus) moves focus.
+          const active = dom.getActiveElement(ctx)
+          const opener = active && !isRootElement(active) && !contains(contentEl(), active) ? active : null
+          const restoreFocus = !!ctx.restoreFocus
+          let activated = false
+          function getReturnFocus(activeAtActivation: HTMLElement | null) {
+            // A deferred restore from a previous opening must not steal focus
+            // if this same dialog has already reopened.
+            if (session !== focusSession)
+              return false
+            const explicit = ctx.finalFocusEl?.()
+            if (explicit)
+              return explicit
+            const target = opener ?? activeAtActivation
+            if (!target?.isConnected || isRootElement(target) || target.matches(':disabled') || contains(contentEl(), target))
+              return false
+            return target
+          }
+          const stopTrap = trapFocus(contentEl, {
             preventScroll: true,
-            returnFocusOnDeactivate: !!ctx.restoreFocus,
+            returnFocusOnDeactivate: restoreFocus,
             initialFocus: ctx.initialFocusEl,
-            setReturnFocus: el => ctx.finalFocusEl?.() ?? el,
+            onActivate() {
+              activated = true
+            },
+            setReturnFocus: getReturnFocus,
           })
+          return () => {
+            stopTrap()
+            // A mounted dialog can now close on Escape before the trap activates.
+            // In that case the trap has no restore to run.
+            if (!activated && restoreFocus) {
+              dom.getWin(ctx).setTimeout(() => {
+                const target = getReturnFocus(null)
+                if (target)
+                  target.focus({ preventScroll: true })
+              })
+            }
+          }
         },
         hideContentBelow(ctx) {
           if (!ctx.modal)
