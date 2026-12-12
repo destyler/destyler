@@ -1,7 +1,7 @@
 {
   "name": "@destyler/date",
   "type": "module",
-  "version": "0.3.8",
+  "version": "0.3.9",
 
   "description": "Date utilities for web",
   "author": "Elone Hoo <elonehoo@gmail.com>",

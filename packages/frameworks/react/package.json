@@ -1,7 +1,7 @@
 {
   "name": "@destyler/react",
   "type": "module",
-  "version": "0.3.8",
+  "version": "0.3.9",
 
   "description": "the react wrapper for destyler",
   "author": "Elone Hoo <elonehoo@gmail.com>",
