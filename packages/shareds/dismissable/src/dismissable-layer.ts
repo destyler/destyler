@@ -12,6 +12,8 @@ type MaybeElement = HTMLElement | null
 type Container = MaybeElement | Array<MaybeElement>
 type NodeOrFn = MaybeFunction<MaybeElement>
 
+const handledEscapeEvents = new WeakSet<KeyboardEvent>()
+
 export interface DismissableElementHandlers extends InteractOutsideHandlers {
   /**
    * Function called when the escape key is pressed
@@ -96,8 +98,11 @@ function trackDismissableElementImpl(node: MaybeElement, options: DismissableEle
   }
 
   function onEscapeKeyDown(event: KeyboardEvent) {
-    if (event.defaultPrevented || !layerStack.isTopMost(node!))
+    if (handledEscapeEvents.has(event) || !layerStack.isTopMost(node!))
       return
+    // An external preventDefault vetoes dismissal, not the callback. Track
+    // layer ownership separately so the same event cannot reach a newly exposed layer.
+    handledEscapeEvents.add(event)
     options.onEscapeKeyDown?.(event)
     if (!event.defaultPrevented && onDismiss) {
       event.preventDefault()
