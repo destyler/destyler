@@ -15,7 +15,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function setup(depth: number, controlledRoot: boolean, veto: boolean) {
+function setup(depth: number, controlledRoot: boolean, veto: boolean, defaultOpen = true) {
   return Array.from({ length: depth }, (_, index) => {
     const id = `escape-veto-${index}`
     const trigger = document.createElement('button')
@@ -33,7 +33,7 @@ function setup(depth: number, controlledRoot: boolean, veto: boolean) {
     const service = machine({
       id,
       ids: { trigger: trigger.id, content: content.id },
-      ...(controlledRoot && index === 0 ? { open: true } : { defaultOpen: true }),
+      ...(controlledRoot && index === 0 ? { open: true } : { defaultOpen }),
       onOpenChange,
       onEscapeKeyDown,
     })
@@ -45,9 +45,27 @@ function setup(depth: number, controlledRoot: boolean, veto: boolean) {
       api().setParent(parent)
       connect(parent.getState(), parent.send, normalize).setChild(service)
     }
-    return { service, api, content, onOpenChange, onEscapeKeyDown }
+    return { service, api, trigger, content, onOpenChange, onEscapeKeyDown }
   })
 }
+
+it('dismisses a mounted menu on the first Escape after the trigger click, before any animation frame', async () => {
+  const [menu] = setup(1, false, false, false)
+  menu.trigger.focus()
+  menu.service.send({ type: 'TRIGGER_CLICK', target: menu.trigger })
+  expect(menu.api().open).toBe(true)
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  menu.trigger.dispatchEvent(escape)
+  expect(menu.onEscapeKeyDown).toHaveBeenCalledTimes(1)
+  expect(menu.onOpenChange.mock.calls).toEqual([[{ open: true }], [{ open: false }]])
+  expect(escape.defaultPrevented).toBe(true)
+  expect(menu.api().open).toBe(false)
+
+  // Cancelled deferred work must neither steal focus nor close again.
+  await vi.advanceTimersByTimeAsync(48)
+  expect(document.activeElement).toBe(menu.trigger)
+  expect(menu.onOpenChange).toHaveBeenCalledTimes(2)
+})
 
 for (const depth of [1, 2, 3]) {
   describe(`menu Escape at depth ${depth}`, () => {

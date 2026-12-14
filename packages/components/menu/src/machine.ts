@@ -516,6 +516,8 @@ export function machine(userContext: UserDefinedContext) {
           let restoreFocus = true
           return trackDismissableElement(getContentEl, {
             defer: true,
+            // Mounted menus can own Escape before deferred outside tracking starts.
+            registerImmediately: true,
             exclude: [dom.getTriggerEl(ctx)],
             onInteractOutside: ctx.onInteractOutside,
             onFocusOutside: ctx.onFocusOutside,
@@ -652,8 +654,11 @@ export function machine(userContext: UserDefinedContext) {
         clearHighlightedItem(ctx) {
           set.highlighted(ctx, null)
         },
-        focusMenu(ctx) {
+        focusMenu(ctx, _evt, { getState }) {
           raf(() => {
+            // Escape can close the menu before this frame runs.
+            if (!getState().hasTag('open'))
+              return
             const contentEl = dom.getContentEl(ctx)
             const initialFocusEl = getInitialFocus({
               root: contentEl,
